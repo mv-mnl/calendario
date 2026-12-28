@@ -1,0 +1,9 @@
+packages:
+  - apps/*
+  - packages/*
+
+saveExact: true
+
+allowBuilds:
+  # No hace falta: el binario llega como dependencia opcional.
+  esbuild: false

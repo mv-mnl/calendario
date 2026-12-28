@@ -1,0 +1,47 @@
+# Override de producción. Se pasa explícitamente:
+# docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Compose suma las listas entre archivos: !reset y !override evitan heredar
+# los puertos y el código montado de desarrollo.
+name: calendario-prod
+
+services:
+  db:
+    ports: !reset []
+    restart: unless-stopped
+
+  deps: !reset null
+
+  migrate:
+    build:
+      target: prod
+    user: !reset null
+    command: !override ["node", "dist/db/migrate.js"]
+    volumes: !reset []
+    depends_on: !override
+      db:
+        condition: service_healthy
+
+  api:
+    build:
+      target: prod
+    user: !reset null
+    environment:
+      SESSION_COOKIE_NAME: calendario_session
+    ports: !reset []
+    volumes: !reset []
+    restart: unless-stopped
+
+  web:
+    build:
+      target: prod
+    user: !reset null
+    ports: !override
+      - "${BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8090}:8080"
+    volumes: !reset []
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+
+volumes:
+  pnpm-store: !reset null

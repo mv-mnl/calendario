@@ -1,0 +1,149 @@
+# Desarrollo. Funciona solo: docker compose up -d --build
+name: calendario-dev
+
+services:
+  db:
+    image: postgres:18.7-alpine3.24
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Falta POSTGRES_USER en .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Falta POSTGRES_PASSWORD en .env}
+      POSTGRES_DB: ${POSTGRES_DB:?Falta POSTGRES_DB en .env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      # Por TCP: el servidor temporal de la inicialización solo usa el socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+
+  # Instala las dependencias en el código montado y termina. Solo desarrollo.
+  deps:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: dev
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    command: pnpm install --frozen-lockfile
+    volumes:
+      - .:/app
+      - pnpm-store:/pnpm-store
+
+  migrate:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: dev
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    command: pnpm --filter @calendario/api db:migrate
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-}
+    volumes:
+      - .:/app
+      - pnpm-store:/pnpm-store
+    depends_on:
+      deps:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: dev
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    init: true
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-}
+      DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-}
+      SESSION_COOKIE_NAME: calendario_dev_session
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - .:/app
+      - pnpm-store:/pnpm-store
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/v1/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      target: dev
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    init: true
+    ports:
+      - "127.0.0.1:5173:5173"
+    volumes:
+      - .:/app
+      - pnpm-store:/pnpm-store
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:5173/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # Pruebas de Playwright: docker compose run --rm e2e
+  # Usan su propia API y su propia base (<POSTGRES_DB>_e2e), sin tocar los datos de desarrollo.
+  e2e-api:
+    extends:
+      service: api
+    profiles: [e2e]
+    command: pnpm --filter @calendario/api e2e:server
+    environment:
+      ALLOWED_ORIGINS: http://localhost:5173
+      ALLOW_REGISTRATION: "true"
+      DEFAULT_TIMEZONE: America/El_Salvador
+    ports: !reset []
+
+  e2e-web:
+    extends:
+      service: web
+    profiles: [e2e]
+    environment:
+      API_PROXY_TARGET: http://e2e-api:3000
+      VITE_CACHE_DIR: /tmp/vite
+    ports: !reset []
+    depends_on: !override
+      e2e-api:
+        condition: service_healthy
+
+  e2e:
+    image: mcr.microsoft.com/playwright:v1.66.1-noble
+    profiles: [e2e]
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    working_dir: /app/apps/web
+    entrypoint: ["node_modules/.bin/playwright", "test"]
+    environment:
+      HOME: /tmp
+    # Comparte la red de e2e-web para usar http://localhost:5173, un origen permitido.
+    network_mode: service:e2e-web
+    ipc: host
+    volumes:
+      - .:/app
+    depends_on:
+      e2e-web:
+        condition: service_healthy
+
+volumes:
+  db-data:
+  pnpm-store:
