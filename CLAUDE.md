@@ -45,6 +45,7 @@ Usa versiones estables actuales y fíjalas en el lockfile y en las imágenes. Nu
 │       └── Dockerfile        # etapas: dev, build, prod
 ├── packages/
 │   └── api-client/           # cliente tipado generado desde OpenAPI
+├── scripts/                  # respaldo y restauración de la base de datos
 ├── docker-compose.yml        # desarrollo
 ├── docker-compose.prod.yml   # override de producción
 ├── .dockerignore
@@ -130,7 +131,7 @@ Es la parte más delicada del proyecto. No la simplifiques.
 | `deps` | Instala dependencias en el código montado y termina | No existe |
 | `migrate` | Aplica migraciones y termina | Igual |
 | `api` | Recarga automática, `127.0.0.1:3000` | Compilada, sin puerto publicado |
-| `web` | Vite con HMR, `127.0.0.1:5173` | Caddy, `${BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8090}` |
+| `web` | Vite con HMR, `127.0.0.1:5173` | Caddy, `${BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8091}` |
 
 Detalles que importan:
 
@@ -174,6 +175,10 @@ docker compose run --rm migrate
 # Producción
 docker compose -f docker-compose.yml -f docker-compose.prod.yml config
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+
+# Respaldo y restauración (prod o dev)
+scripts/backup.sh prod
+scripts/restore.sh prod backups/<archivo>.dump
 ```
 
 Si cambias un comando, actualiza este archivo y el `README.md`.
@@ -183,17 +188,17 @@ Si cambias un comando, actualiza este archivo y el `README.md`.
 | Entorno | Local | Tailscale |
 |---|---|---|
 | Desarrollo | `http://localhost:5173` | `https://<equipo>.<tailnet>.ts.net:8443` |
-| Producción | `http://localhost:8090` | `https://<equipo>.<tailnet>.ts.net` |
+| Producción | `http://localhost:8091` | `https://<equipo>.<tailnet>.ts.net` |
 
 Tailscale corre **en el host**, no en un contenedor. El usuario ejecuta:
 
 ```bash
-tailscale serve --bg 8090                  # producción
+tailscale serve --bg 8091                  # producción
 tailscale serve --bg --https=8443 5173     # desarrollo, opcional
 tailscale serve status
 ```
 
-Producción usa el puerto 8090 porque el 8080 del host ya está ocupado. Si cambias `WEB_PORT`, cambia también el comando de `tailscale serve` y `ALLOWED_ORIGINS`.
+Producción usa el puerto 8091 porque el 8080 y el 8090 del host ya están ocupados. Si cambias `WEB_PORT`, cambia también el comando de `tailscale serve` y `ALLOWED_ORIGINS`.
 
 - Usa `tailscale serve` (solo la red privada). **Nunca `tailscale funnel`**, que publica en Internet.
 - La web y la API comparten origen: la web llama siempre a la ruta relativa `/api/v1`. **No escribas `localhost`, IP ni dominios en el código de la web.** El proxy es Vite en desarrollo y Caddy en producción.

@@ -49,5 +49,49 @@ No uses `docker compose down -v`: borra la base de datos.
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
 
-La web queda en http://localhost:8090. Cambia el puerto con `WEB_PORT` y agrega el nuevo origen a `ALLOWED_ORIGINS`.
-Producción y desarrollo usan bases de datos separadas.
+La web queda en http://localhost:8091 y vuelve a encenderse sola al reiniciar el equipo, si Docker arranca con él.
+Producción y desarrollo usan bases de datos separadas: la cuenta se crea en cada una.
+
+1. Entra y crea tu cuenta.
+2. Pon `ALLOW_REGISTRATION=false` en `.env` para que nadie más se registre. También afecta a desarrollo.
+3. Repite el comando de arriba para aplicarlo.
+
+Ese mismo comando sirve para actualizar tras cambiar el código; haz antes un respaldo. Para ver el estado o detenerla:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
+docker compose -f docker-compose.yml -f docker-compose.prod.yml logs -f api web
+docker compose -f docker-compose.yml -f docker-compose.prod.yml down    # conserva los datos
+```
+
+Para usar otro puerto, cambia `WEB_PORT`, el origen en `ALLOWED_ORIGINS` y el comando de Tailscale.
+
+## Acceso desde otros dispositivos con Tailscale
+
+Tailscale corre en el equipo, no en Docker. Solo pueden entrar los dispositivos de tu red privada.
+
+1. Averigua el nombre de tu equipo, `<equipo>.<tailnet>.ts.net`, con `tailscale status --json | grep -m1 DNSName`.
+2. Agrega `https://<equipo>.<tailnet>.ts.net` a `ALLOWED_ORIGINS` en `.env`, separado por coma. Sin eso no podrás iniciar sesión.
+3. Aplica el cambio con el comando de producción.
+4. Publica la web en tu red privada:
+
+```bash
+tailscale serve --bg 8091                  # producción: https://<equipo>.<tailnet>.ts.net
+tailscale serve --bg --https=8443 5173     # desarrollo, opcional: la misma dirección con :8443
+tailscale serve status
+tailscale serve --https=443 off            # deja de publicar producción
+```
+
+Si pide activar HTTPS, sigue el enlace que muestra. No uses `tailscale funnel`: publica la web en Internet.
+
+## Respaldo y restauración
+
+```bash
+scripts/backup.sh prod                           # crea backups/calendario-prod-<fecha>.dump
+scripts/restore.sh prod backups/<archivo>.dump   # reemplaza los datos; pide confirmación
+```
+
+Con `dev` en lugar de `prod` funcionan sobre desarrollo. El entorno debe estar encendido.
+
+La restauración guarda antes un respaldo de los datos actuales y, si falla, los deja como estaban.
+Los respaldos contienen tus eventos sin cifrar y no se borran solos. Copia alguno fuera de este equipo.
